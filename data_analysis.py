@@ -37,7 +37,7 @@ def prepare_dataframes(data: dict) -> dict:
                 deals[col] = pd.to_numeric(deals[col], errors="coerce")
 
         # Convert date columns
-        for col in ["closedate", "createdate", "hs_lastmodifieddate"]:
+        for col in ["closedate", "createdate", "hs_lastmodifieddate", "start_date", "end_date"]:
             if col in deals.columns:
                 deals[col] = pd.to_datetime(deals[col], errors="coerce")
 
@@ -295,6 +295,128 @@ def get_pipeline_analysis(data: dict) -> pd.DataFrame:
     return pipeline
 
 
+def get_billing_frequency_multiplier(frequency: str) -> float:
+    """
+    Get the multiplier to annualize an amount based on billing frequency.
+
+    Args:
+        frequency: The billing frequency string (e.g., 'monthly', 'quarterly', 'annually')
+
+    Returns:
+        Multiplier to convert to annual value
+    """
+    if pd.isna(frequency):
+        return 1.0  # Default to annual if not specified
+
+    frequency_lower = str(frequency).lower().strip()
+
+    multipliers = {
+        "monthly": 12.0,
+        "quarterly": 4.0,
+        "semiannually": 2.0,
+        "semi-annually": 2.0,
+        "annually": 1.0,
+        "yearly": 1.0,
+        "one-time": 0.0,  # One-time doesn't contribute to ARR
+        "onetime": 0.0,
+    }
+
+    return multipliers.get(frequency_lower, 1.0)
+
+
+def calculate_arr_over_time(data: dict) -> pd.DataFrame:
+    """
+    Calculate ARR (Annual Recurring Revenue) over time.
+
+    ARR is the annualized value of line items on Closed - Won deals.
+    Line items contribute to ARR in months where the last day of the month
+    is between the deal's start_date and end_date.
+
+    Args:
+        data: Prepared data dictionary
+
+    Returns:
+        DataFrame with month and ARR columns
+    """
+    deals = data["deals"]
+    line_items = data["line_items"]
+    deal_line_items = data["deal_line_items"]
+
+    # Check for required data
+    if deals.empty or line_items.empty or deal_line_items.empty:
+        return pd.DataFrame(columns=["month", "arr"])
+
+    # Filter for Closed - Won deals only
+    closed_won_deals = deals[deals["dealstage"].str.lower().str.contains("closed.*won|closedwon", na=False, regex=True)].copy()
+
+    if closed_won_deals.empty:
+        # Try exact match
+        closed_won_deals = deals[deals["dealstage"] == "closedwon"].copy()
+
+    if closed_won_deals.empty:
+        return pd.DataFrame(columns=["month", "arr"])
+
+    # Filter for deals with valid date ranges
+    closed_won_deals = closed_won_deals.dropna(subset=["start_date", "end_date"])
+
+    if closed_won_deals.empty:
+        return pd.DataFrame(columns=["month", "arr"])
+
+    # Merge line items with their deal associations
+    line_items_with_deals = deal_line_items.merge(
+        line_items,
+        left_on="line_item_id",
+        right_on="id",
+        how="inner"
+    )
+
+    # Merge with closed won deals
+    line_items_with_deals = line_items_with_deals.merge(
+        closed_won_deals[["id", "start_date", "end_date"]],
+        left_on="deal_id",
+        right_on="id",
+        how="inner",
+        suffixes=("", "_deal")
+    )
+
+    if line_items_with_deals.empty:
+        return pd.DataFrame(columns=["month", "arr"])
+
+    # Calculate annualized amount for each line item
+    line_items_with_deals["annualized_amount"] = line_items_with_deals.apply(
+        lambda row: pd.to_numeric(row.get("amount", 0), errors="coerce") *
+                    get_billing_frequency_multiplier(row.get("billing_frequency")),
+        axis=1
+    )
+
+    # Get date range for analysis
+    min_date = line_items_with_deals["start_date"].min()
+    max_date = line_items_with_deals["end_date"].max()
+
+    if pd.isna(min_date) or pd.isna(max_date):
+        return pd.DataFrame(columns=["month", "arr"])
+
+    # Generate all months in the range
+    months = pd.date_range(start=min_date.replace(day=1), end=max_date, freq="ME")
+
+    # Calculate ARR for each month
+    arr_data = []
+    for month_end in months:
+        # Find line items where month_end is between start_date and end_date
+        active_items = line_items_with_deals[
+            (line_items_with_deals["start_date"] <= month_end) &
+            (line_items_with_deals["end_date"] >= month_end)
+        ]
+
+        total_arr = active_items["annualized_amount"].sum()
+        arr_data.append({
+            "month": month_end.strftime("%Y-%m"),
+            "arr": total_arr
+        })
+
+    return pd.DataFrame(arr_data)
+
+
 def get_full_analysis(data: dict) -> dict:
     """
     Perform full analysis on HubSpot data.
@@ -316,5 +438,6 @@ def get_full_analysis(data: dict) -> dict:
         "deals_with_companies": create_deals_with_companies(prepared),
         "deals_with_line_items": create_deals_with_line_items(prepared),
         "deal_trends": get_deal_trends(prepared),
-        "pipeline_analysis": get_pipeline_analysis(prepared)
+        "pipeline_analysis": get_pipeline_analysis(prepared),
+        "arr_over_time": calculate_arr_over_time(prepared)
     }

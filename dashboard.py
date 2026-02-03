@@ -90,6 +90,56 @@ def render_kpi_metrics(deal_metrics, company_metrics, line_item_metrics):
         )
 
 
+def render_arr_over_time(arr_data):
+    """Render ARR over time chart."""
+    st.header("Annual Recurring Revenue (ARR)")
+
+    if arr_data.empty:
+        st.info("No ARR data available. Ensure you have Closed - Won deals with start_date, end_date, and line items with billing_frequency.")
+        return
+
+    # Current ARR (latest month)
+    current_arr = arr_data["arr"].iloc[-1] if not arr_data.empty else 0
+
+    col1, col2 = st.columns([1, 3])
+
+    with col1:
+        st.metric(
+            label="Current ARR",
+            value=format_currency(current_arr)
+        )
+
+        # ARR growth if we have enough data
+        if len(arr_data) >= 2:
+            previous_arr = arr_data["arr"].iloc[-2]
+            if previous_arr > 0:
+                growth = ((current_arr - previous_arr) / previous_arr) * 100
+                st.metric(
+                    label="MoM Growth",
+                    value=f"{growth:+.1f}%"
+                )
+
+    with col2:
+        fig = px.area(
+            arr_data,
+            x="month",
+            y="arr",
+            title="ARR Over Time",
+            labels={"month": "Month", "arr": "ARR ($)"}
+        )
+        fig.update_layout(
+            height=400,
+            xaxis_tickangle=-45,
+            hovermode="x unified"
+        )
+        fig.update_traces(
+            fill="tozeroy",
+            line=dict(width=2),
+            hovertemplate="ARR: $%{y:,.0f}<extra></extra>"
+        )
+        st.plotly_chart(fig, use_container_width=True)
+
+
 def render_deal_pipeline(pipeline_analysis, deal_metrics):
     """Render deal pipeline visualization."""
     st.header("Deal Pipeline")
@@ -351,6 +401,9 @@ def main():
         analysis["company_metrics"],
         analysis["line_item_metrics"]
     )
+
+    st.markdown("---")
+    render_arr_over_time(analysis["arr_over_time"])
 
     st.markdown("---")
     render_deal_pipeline(

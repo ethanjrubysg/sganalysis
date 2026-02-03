@@ -94,7 +94,8 @@ def fetch_deals(properties: Optional[list] = None) -> pd.DataFrame:
         properties = [
             "dealname", "amount", "dealstage", "pipeline",
             "closedate", "createdate", "hs_lastmodifieddate",
-            "hubspot_owner_id", "hs_deal_stage_probability"
+            "hubspot_owner_id", "hs_deal_stage_probability",
+            "start_date", "end_date"
         ]
 
     def api_call(limit, after):
@@ -134,7 +135,7 @@ def fetch_line_items(properties: Optional[list] = None) -> pd.DataFrame:
         properties = [
             "name", "description", "price", "quantity", "amount",
             "discount", "hs_product_id", "hs_sku",
-            "createdate", "hs_lastmodifieddate"
+            "createdate", "hs_lastmodifieddate", "billing_frequency"
         ]
 
     def api_call(limit, after):
